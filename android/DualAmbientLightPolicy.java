@@ -52,7 +52,8 @@ public final class DualAmbientLightPolicy implements AmbientLightPolicy {
         arb = new DualAmbientArbitrator(profile.config());
         guard = profile.torch().enabled()
                 ? new TorchCameraGuard(context, handler, profile.torch(), this::onTorch) : null;
-        snapshot();
+        snapshot = new DumpState(false, torch, arb.assistAvailableFromMs(), Source.INVALID,
+                Float.NaN, Float.NaN, "off", "off", NEVER, 0, 0, 0, 0, List.of());
     }
 
     @Override
@@ -94,6 +95,7 @@ public final class DualAmbientLightPolicy implements AmbientLightPolicy {
         checkThread();
         Phase phase = active;
         if (phase == null) return;
+        snapshot(); // Capture the final session before stop() clears its channels.
         active = null; // Invalidate before unregistering: already queued callbacks carry this phase.
         phase.session.stop();
         handler.removeCallbacks(phase);
@@ -352,12 +354,17 @@ public final class DualAmbientLightPolicy implements AmbientLightPolicy {
     private record DumpState(boolean active, Torch torch, long assistAvailableFrom,
             Source source, float lux, float rawMainLux, String assist, String step, long deadline,
             int droppedInputs, int rejectedMain, int rejectedAssist, int contaminatedAssist,
-            List<Transition> trace) {}
+            List<Transition> trace) {
+        DumpState inactive(Torch currentTorch, long availableFrom) {
+            return new DumpState(false, currentTorch, availableFrom, source, lux, rawMainLux,
+                    "off", "off", NEVER, droppedInputs, rejectedMain, rejectedAssist,
+                    contaminatedAssist, trace);
+        }
+    }
 
     private void snapshot() {
         Phase p = active;
-        snapshot = p == null ? new DumpState(false, torch, arb.assistAvailableFromMs(),
-                Source.INVALID, Float.NaN, Float.NaN, "off", "off", NEVER, 0, 0, 0, 0, List.of())
+        snapshot = p == null ? snapshot.inactive(torch, arb.assistAvailableFromMs())
                 : new DumpState(true, torch, arb.assistAvailableFromMs(), p.session.source(),
                         p.effective, p.session.lastMainLux(), p.assistStatus, p.stepStatus,
                         p.deadline, p.droppedInputs, p.session.rejectedMainSamples(),
@@ -368,7 +375,8 @@ public final class DualAmbientLightPolicy implements AmbientLightPolicy {
     @Override
     public void dump(PrintWriter writer) {
         DumpState s = snapshot;
-        writer.println("  DualAmbientLight: active=" + s.active() + " source=" + s.source()
+        writer.println("  DualAmbientLight: active=" + s.active()
+                + (s.active() ? " source=" : " last session: source=") + s.source()
                 + " lux=" + s.lux() + " rawMainLux=" + s.rawMainLux());
         writer.println("    torch=" + s.torch() + " assistAvailableFrom=" + s.assistAvailableFrom()
                 + " assist=" + s.assist() + " step=" + s.step() + " deadline=" + s.deadline());
