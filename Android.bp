@@ -1,0 +1,13 @@
+// Copyright (C) 2026 YorokobiMaster
+// SPDX-License-Identifier: Apache-2.0
+java_library {
+    name: "dual-ambient-light",
+    srcs: ["core/*.java", "android/*.java"],
+    libs: ["services.core"],
+    platform_apis: true,
+    system_ext_specific: true,
+    installable: true,
+    optimize: {
+        proguard_flags_files: ["proguard.flags"],
+    },
+}

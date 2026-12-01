@@ -1,0 +1,5 @@
+# DisplayPowerController resolves this system-server class from a resource.
+-keep class me.sandai.display.ambient.DualAmbientLightPolicy {
+    public <init>(android.content.Context, android.os.Handler, com.android.server.display.AmbientLightPolicy$Environment);
+    public *;
+}
