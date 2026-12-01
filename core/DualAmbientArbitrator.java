@@ -121,6 +121,17 @@ public final class DualAmbientArbitrator {
             return evaluate();
         }
 
+        /** First current on-change sample delivered to a new physical MAIN registration. */
+        public Decision currentMainCache(long now, long event, long registered, float lux) {
+            if (!advance(now)) return unchanged;
+            if (registered < 0 || registered > now || event > registered
+                    || !main.addInitialCache(event, Math.max(startMs, registered), lux)) {
+                rejectedMain++;
+                return unchanged;
+            }
+            return evaluate();
+        }
+
         public Decision assist(long now, long event, float lux) {
             return assistSample(now, event, event, lux);
         }

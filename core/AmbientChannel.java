@@ -14,6 +14,8 @@ final class AmbientChannel {
     private long[] time = new long[16];
     private float[] lux = new float[16];
     private int head, size;
+    // Only a certified initial on-change cache can be measured before its accounting window.
+    private long initialMeasurementMs = -1;
     private HysteresisModel.Thresholds thresholds;
 
     AmbientChannel(DualAmbientConfig config) {
@@ -22,6 +24,7 @@ final class AmbientChannel {
 
     void clear() {
         head = size = 0;
+        initialMeasurementMs = -1;
         thresholds = null;
     }
 
@@ -50,10 +53,19 @@ final class AmbientChannel {
         return true;
     }
 
+    boolean addInitialCache(long measured, long registered, float value) {
+        if (size != 0 || measured < 0 || measured > registered || !add(registered, value)) {
+            return false;
+        }
+        initialMeasurementMs = measured;
+        return true;
+    }
+
     // Keep the reading spanning the left edge, but keep its real timestamp for history readers.
     private void prune(long now) {
         long cutoff = now - config.retentionMs();
         while (size > 1 && time[index(1)] <= cutoff) {
+            initialMeasurementMs = -1;
             head = index(1);
             size--;
         }
@@ -76,6 +88,7 @@ final class AmbientChannel {
         int first = firstAt(now - config.longHorizonMs());
         long[] result = new long[size - first];
         for (int i = 0; i < result.length; i++) result[i] = time[index(first + i)];
+        if (first == 0 && initialMeasurementMs >= 0) result[0] = initialMeasurementMs;
         return result;
     }
 
