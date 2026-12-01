@@ -48,8 +48,11 @@ public final class DualAmbientArbitrator {
     /** The camera guard outlives ALS sessions and reports changes even while ALS is stopped. */
     public Decision torch(long now, Torch state) {
         Objects.requireNonNull(state);
-        if (now < 0 || now < torchEventMs || (current != null && now < current.now)) {
-            return current == null ? INVALID : current.unchanged;
+        long watermark = current == null ? torchEventMs : Math.max(torchEventMs, current.now);
+        if (now < 0 || now < watermark) {
+            if (state == Torch.OFF) return current == null ? INVALID : current.unchanged;
+            // A delayed safety signal revokes assist at dispatch, without rewinding a session.
+            now = Math.max(0, watermark);
         }
         torchEventMs = now;
         if (state != torch) {
