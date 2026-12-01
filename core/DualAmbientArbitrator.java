@@ -213,6 +213,7 @@ public final class DualAmbientArbitrator {
             boolean mainAnchored = false, anchorAssist = firstAssist;
             if (winner == Source.INVALID) {
                 winner = af > mf ? Source.ASSIST : Source.MAIN;
+                if (winner == Source.ASSIST) anchorAssist = true;
                 reason = "wake";
                 main.anchor(mf);
                 mainAnchored = true;
