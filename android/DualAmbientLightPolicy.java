@@ -227,7 +227,7 @@ public final class DualAmbientLightPolicy implements AmbientLightPolicy {
             if (publish) {
                 boolean main = d.source() == Source.MAIN;
                 var thresholds = main ? session.mainThresholds() : session.assistThresholds();
-                callbacks.onAmbientLux(main ? 1 : 2, d.lux(), d.updateLux(), d.updateBrightness(),
+                callbacks.onAmbientLux(d.lux(), d.updateLux(), d.updateBrightness(),
                         thresholds.bright(), thresholds.dark());
             }
         }

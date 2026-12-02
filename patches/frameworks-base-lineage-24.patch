@@ -26,10 +26,10 @@ index f20a2b6..1ec95c0 100644
  
 diff --git a/services/core/java/com/android/server/display/AmbientLightPolicy.java b/services/core/java/com/android/server/display/AmbientLightPolicy.java
 new file mode 100644
-index 0000000..9c4bdcd
+index 0000000..b050fe2
 --- /dev/null
 +++ b/services/core/java/com/android/server/display/AmbientLightPolicy.java
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,49 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -51,9 +51,6 @@ index 0000000..9c4bdcd
 +
 +/** Raw environment-light policy for a single display. All timers use elapsed milliseconds. @hide */
 +public interface AmbientLightPolicy {
-+    int SOURCE_MAIN = 1;
-+    int SOURCE_ASSIST = 2;
-+
 +    @FunctionalInterface
 +    interface LuxThreshold {
 +        float at(float lux);
@@ -65,7 +62,7 @@ index 0000000..9c4bdcd
 +            LuxThreshold defaultBrighteningThreshold, LuxThreshold defaultDarkeningThreshold) {}
 +
 +    interface Callbacks {
-+        void onAmbientLux(int source, float lux, boolean updateLux, boolean updateBrightness,
++        void onAmbientLux(float lux, boolean updateLux, boolean updateBrightness,
 +                float displayBrightThreshold, float displayDarkThreshold);
 +        void onFailure(RuntimeException failure);
 +    }
@@ -83,10 +80,10 @@ index 0000000..9c4bdcd
 +    void dump(PrintWriter writer);
 +}
 diff --git a/services/core/java/com/android/server/display/AutomaticBrightnessController.java b/services/core/java/com/android/server/display/AutomaticBrightnessController.java
-index 858299b..f01ac23 100644
+index 858299b..f6b03ff 100644
 --- a/services/core/java/com/android/server/display/AutomaticBrightnessController.java
 +++ b/services/core/java/com/android/server/display/AutomaticBrightnessController.java
-@@ -292,6 +292,15 @@ public class AutomaticBrightnessController {
+@@ -292,6 +292,18 @@ public class AutomaticBrightnessController {
  
      private boolean mAutoBrightnessOneShot;
  
@@ -94,6 +91,9 @@ index 858299b..f01ac23 100644
 +    private AmbientLightPolicy.Callbacks mAmbientSession;
 +    private RuntimeException mAmbientPolicyFailure;
 +    private boolean mAmbientOneShotRequested;
++    // Keep native ALS running until it can replace an invalid policy estimate.
++    private boolean mAmbientOneShotPending;
++    private boolean mPrimaryListenerRegistered;
 +    private long mLightSensorEnableElapsedMs;
 +    private long mRegistrationNanos;
 +    private long mLastPrimaryNanos = -1;
@@ -102,7 +102,7 @@ index 858299b..f01ac23 100644
      AutomaticBrightnessController(Callbacks callbacks, Looper looper,
              SensorManager sensorManager, Sensor lightSensor,
              SparseArray<BrightnessMappingStrategy> brightnessMappingStrategyMap,
-@@ -422,7 +431,10 @@ public class AutomaticBrightnessController {
+@@ -422,7 +434,10 @@ public class AutomaticBrightnessController {
          if (brightnessEvent != null) {
              brightnessEvent.setLux(
                      mAmbientLuxValid ? mAmbientLux : PowerManager.BRIGHTNESS_INVALID_FLOAT);
@@ -114,19 +114,34 @@ index 858299b..f01ac23 100644
                  brightnessEvent.setLastReadLux(
                          mAmbientLightRingBuffer.getLux(mAmbientLightRingBuffer.size() - 1));
              }
-@@ -480,7 +492,10 @@ public class AutomaticBrightnessController {
+@@ -480,7 +495,13 @@ public class AutomaticBrightnessController {
          if (userInitiatedChange && enable) {
              prepareBrightnessAdjustmentSample();
          }
 -        changed |= setLightSensorEnabled(enable);
 +        final boolean newlyEnabled = setLightSensorEnabled(enable);
 +        changed |= newlyEnabled;
++        // Apply a policy handoff even when another configuration change needs a brightness update.
++        final boolean policyHandoff = autoBrightnessOneShot ? mAmbientSession != null
++                : mAmbientPolicy != null && mAutoBrightnessOneShot;
 +        mAmbientOneShotRequested = autoBrightnessOneShot;
 +        updateAmbientPolicyState(newlyEnabled);
  
          boolean isBrightnessThrottled = mBrightnessClamperController.isThrottled();
          if (mIsBrightnessThrottled != isBrightnessThrottled) {
-@@ -498,6 +513,92 @@ public class AutomaticBrightnessController {
+@@ -489,15 +510,118 @@ public class AutomaticBrightnessController {
+             changed = true;
+         }
+ 
++        if (!changed || policyHandoff) {
++            handleSettingsChange(autoBrightnessOneShot);
++        }
+         if (changed) {
+             updateAutoBrightness(false /*sendUpdate*/, userInitiatedChange);
+-        } else {
+-            handleSettingsChange(autoBrightnessOneShot);
+         }
+     }
  
      public void stop() {
          setLightSensorEnabled(false);
@@ -146,6 +161,7 @@ index 858299b..f01ac23 100644
 +    }
 +
 +    private void updateAmbientPolicyState(boolean newlyEnabled) {
++        if (!mAmbientOneShotRequested) mAmbientOneShotPending = false;
 +        if (mAmbientPolicy == null) return;
 +        final boolean interactive = mDisplayState == Display.STATE_ON
 +                && isInteractivePolicy(mDisplayPolicy);
@@ -154,16 +170,30 @@ index 858299b..f01ac23 100644
 +                && !mAmbientOneShotRequested && getMode() == AUTO_BRIGHTNESS_MODE_DEFAULT;
 +        if (active == (mAmbientSession != null)) return;
 +
-+        mAmbientSession = null; // Stop/timer callbacks from the old session cannot publish.
++        if (!active) {
++            mAmbientSession = null; // Ignore callbacks from the outgoing policy.
++            final boolean oneShot = mAmbientOneShotRequested && mLightSensorEnabled;
++            mAmbientOneShotPending = oneShot && !mAmbientLuxValid;
++            try {
++                mAmbientPolicy.stop();
++            } catch (RuntimeException e) {
++                mAmbientPolicyFailure = e;
++                Slog.e(TAG, "Error stopping ambient light policy", e);
++            }
++            if (oneShot && mAmbientLuxValid) {
++                mHandler.removeMessages(MSG_UPDATE_AMBIENT_LUX);
++                mAmbientLightRingBuffer.clear();
++            } else {
++                resetAmbientEstimator(!newlyEnabled);
++            }
++            return;
++        }
++
 +        resetAmbientEstimator(!newlyEnabled);
 +        try {
-+            if (!active) {
-+                mAmbientPolicy.stop();
-+                return;
-+            }
 +            mAmbientSession = new AmbientLightPolicy.Callbacks() {
 +                @Override
-+                public void onAmbientLux(int source, float lux, boolean updateLux,
++                public void onAmbientLux(float lux, boolean updateLux,
 +                        boolean updateBrightness, float bright, float dark) {
 +                    if (mAmbientSession != this) return;
 +                    if (updateLux) {
@@ -182,7 +212,7 @@ index 858299b..f01ac23 100644
 +
 +                @Override
 +                public void onFailure(RuntimeException failure) {
-+                    if (mAmbientSession == this) failAmbientPolicy(failure);
++                    if (mAmbientSession == this) failAmbientPolicy(failure, true);
 +                }
 +            };
 +            mAmbientPolicy.setCallbacks(mAmbientSession);
@@ -190,7 +220,8 @@ index 858299b..f01ac23 100644
 +            mAmbientPolicy.start(TimeUnit.NANOSECONDS.toMillis(mRegistrationNanos),
 +                    mLightSensorEnableElapsedMs);
 +        } catch (RuntimeException e) {
-+            failAmbientPolicy(e);
++            // start runs on this handler; no primary event has run on the new listener yet.
++            failAmbientPolicy(e, !mPrimaryListenerRegistered);
 +        }
 +    }
 +
@@ -201,12 +232,12 @@ index 858299b..f01ac23 100644
 +        mPreThresholdLux = INVALID_LUX;
 +        mRecentLightSamples = 0;
 +        if (renewListener && mLightSensorEnabled) {
-+            mSensorManager.unregisterListener(mLightSensorListener);
++            unregisterPrimaryListener();
 +            registerPrimaryListener();
 +        }
 +    }
 +
-+    private void failAmbientPolicy(RuntimeException failure) {
++    private void failAmbientPolicy(RuntimeException failure, boolean renewListener) {
 +        mAmbientSession = null;
 +        mAmbientPolicyFailure = failure;
 +        Slog.e(TAG, "Ambient light policy failed; switching to primary ALS", failure);
@@ -215,30 +246,29 @@ index 858299b..f01ac23 100644
 +        } catch (RuntimeException cleanupFailure) {
 +            Slog.e(TAG, "Error stopping ambient light policy", cleanupFailure);
 +        }
-+        resetAmbientEstimator(true);
++        resetAmbientEstimator(renewListener);
      }
  
      public boolean hasUserDataPoints() {
-@@ -546,11 +647,13 @@ public class AutomaticBrightnessController {
-     }
+@@ -547,10 +671,14 @@ public class AutomaticBrightnessController {
  
      private void handleSettingsChange(boolean autoBrightnessOneShot) {
--        if (mAutoBrightnessOneShot && !autoBrightnessOneShot) {
+         if (mAutoBrightnessOneShot && !autoBrightnessOneShot) {
 -            mSensorManager.registerListener(mLightSensorListener, mLightSensor,
 -                    mCurrentLightSensorRate * 1000, mHandler);
--        } else if (!mAutoBrightnessOneShot && autoBrightnessOneShot) {
++            mAmbientOneShotPending = false;
++            if (mAmbientSession == null && mLightSensorEnabled && !mPrimaryListenerRegistered) {
++                registerPrimaryListener();
++            }
+         } else if (!mAutoBrightnessOneShot && autoBrightnessOneShot) {
 -            mSensorManager.unregisterListener(mLightSensorListener);
-+        if (mAmbientSession == null) {
-+            if (mAutoBrightnessOneShot && !autoBrightnessOneShot) {
-+                mSensorManager.registerListener(mLightSensorListener, mLightSensor,
-+                        mCurrentLightSensorRate * 1000, mHandler);
-+            } else if (!mAutoBrightnessOneShot && autoBrightnessOneShot) {
-+                mSensorManager.unregisterListener(mLightSensorListener);
++            if (mAmbientSession == null && !mAmbientOneShotPending) {
++                unregisterPrimaryListener();
 +            }
          }
          mAutoBrightnessOneShot = autoBrightnessOneShot;
      }
-@@ -675,6 +778,12 @@ public class AutomaticBrightnessController {
+@@ -675,6 +803,12 @@ public class AutomaticBrightnessController {
          ipw.println("mLastObservedLuxTime=" + TimeUtils.formatUptime(mLastObservedLuxTime));
          ipw.println("mRecentLightSamples=" + mRecentLightSamples);
          ipw.println("mAmbientLightRingBuffer=" + mAmbientLightRingBuffer);
@@ -251,7 +281,7 @@ index 858299b..f01ac23 100644
          ipw.println("mScreenAutoBrightness=" + mScreenAutoBrightness);
          ipw.println("mDisplayPolicy=" + DisplayPowerRequest.policyToString(mDisplayPolicy));
          ipw.println("mShortTermModel=");
-@@ -711,11 +820,13 @@ public class AutomaticBrightnessController {
+@@ -711,11 +845,13 @@ public class AutomaticBrightnessController {
      }
  
      public float[] getLastSensorValues() {
@@ -267,7 +297,7 @@ index 858299b..f01ac23 100644
      }
  
      private String configStateToString(int state) {
-@@ -738,8 +849,8 @@ public class AutomaticBrightnessController {
+@@ -738,11 +874,12 @@ public class AutomaticBrightnessController {
                  mLightSensorEnableTime = mClock.uptimeMillis();
                  mCurrentLightSensorRate = mInitialLightSensorRate;
                  registerForegroundAppUpdater();
@@ -278,7 +308,17 @@ index 858299b..f01ac23 100644
                  return true;
              }
          } else if (mLightSensorEnabled) {
-@@ -761,14 +872,40 @@ public class AutomaticBrightnessController {
++            mAmbientOneShotPending = false;
+             mLightSensorEnabled = false;
+             mAmbientLuxValid = !mResetAmbientLuxAfterWarmUpConfig;
+             if (!mAmbientLuxValid) {
+@@ -756,19 +893,56 @@ public class AutomaticBrightnessController {
+             mCurrentLightSensorRate = -1;
+             mHandler.removeMessages(MSG_UPDATE_AMBIENT_LUX);
+             unregisterForegroundAppUpdater();
+-            mSensorManager.unregisterListener(mLightSensorListener);
++            unregisterPrimaryListener();
+         }
          return false;
      }
  
@@ -289,8 +329,19 @@ index 858299b..f01ac23 100644
 +        mHasValidPrimarySample = false;
 +        mLastPrimaryNanos = -1;
 +        mRegistrationNanos = mClock.elapsedRealtimeNanos();
-+        mSensorManager.registerListener(mLightSensorListener, mLightSensor,
-+                mCurrentLightSensorRate * 1000, mHandler);
++        registerPrimaryListenerAtCurrentRate();
++    }
++
++    private void registerPrimaryListenerAtCurrentRate() {
++        mPrimaryListenerRegistered = mSensorManager.registerListener(mLightSensorListener,
++                mLightSensor, mCurrentLightSensorRate * 1000, mHandler);
++    }
++
++    private void unregisterPrimaryListener() {
++        if (mPrimaryListenerRegistered) {
++            mSensorManager.unregisterListener(mLightSensorListener);
++            mPrimaryListenerRegistered = false;
++        }
 +    }
 +
 +    private void handleLightSensorEvent(long time, float lux, boolean cached) {
@@ -315,14 +366,51 @@ index 858299b..f01ac23 100644
 +                    mAmbientPolicy.onPrimarySample(time, lux);
 +                }
 +            } catch (RuntimeException e) {
-+                failAmbientPolicy(e);
++                failAmbientPolicy(e, true);
 +            }
 +            return;
 +        }
          applyLightSensorMeasurement(time, lux);
          updateAmbientLux(time);
      }
-@@ -1251,6 +1388,7 @@ public class AutomaticBrightnessController {
+@@ -791,9 +965,8 @@ public class AutomaticBrightnessController {
+                         "currentRate=" + lightSensorRate);
+             }
+             mCurrentLightSensorRate = lightSensorRate;
+-            mSensorManager.unregisterListener(mLightSensorListener);
+-            mSensorManager.registerListener(mLightSensorListener, mLightSensor,
+-                    lightSensorRate * 1000, mHandler);
++            unregisterPrimaryListener();
++            registerPrimaryListenerAtCurrentRate();
+         }
+     }
+ 
+@@ -947,7 +1120,13 @@ public class AutomaticBrightnessController {
+                         "mAmbientLightRingBuffer=" + mAmbientLightRingBuffer + ", " +
+                         "mAmbientLux=" + mAmbientLux);
+             }
++            final boolean finishOneShotHandoff = mAmbientOneShotPending;
++            mAmbientOneShotPending = false;
+             updateAutoBrightness(true /* sendUpdate */, false /* isManuallySet */);
++            // Brightness hysteresis may keep the old brightness even though lux is now valid.
++            if (finishOneShotHandoff && mAutoBrightnessOneShot) {
++                unregisterPrimaryListener();
++            }
+         }
+ 
+         long nextBrightenTransition = nextAmbientLightBrighteningTransition(time);
+@@ -1066,8 +1245,8 @@ public class AutomaticBrightnessController {
+         if (sendUpdate) {
+             mCallbacks.updateBrightness();
+         }
+-        if (mAutoBrightnessOneShot) {
+-            mSensorManager.unregisterListener(mLightSensorListener);
++        if (mAutoBrightnessOneShot && mAmbientSession == null) {
++            unregisterPrimaryListener();
+         }
+     }
+ 
+@@ -1251,6 +1430,7 @@ public class AutomaticBrightnessController {
              resetShortTermModel();
              mCurrentBrightnessMapper = mBrightnessMappingStrategyMap.get(mode);
          }
@@ -330,7 +418,7 @@ index 858299b..f01ac23 100644
          if (sendUpdate) {
              update();
          } else {
-@@ -1450,26 +1588,38 @@ public class AutomaticBrightnessController {
+@@ -1450,26 +1630,38 @@ public class AutomaticBrightnessController {
          }
      }
  
@@ -385,7 +473,7 @@ index 858299b..f01ac23 100644
  
      // Call back whenever the tasks stack changes, which includes tasks being created, removed, and
      // moving to top.
-@@ -1498,6 +1648,10 @@ public class AutomaticBrightnessController {
+@@ -1498,6 +1690,10 @@ public class AutomaticBrightnessController {
           * processing the events from the sensor
           */
          long getSensorEventScaleTime();
@@ -396,7 +484,7 @@ index 858299b..f01ac23 100644
      }
  
      /**
-@@ -1680,6 +1834,11 @@ public class AutomaticBrightnessController {
+@@ -1680,6 +1876,11 @@ public class AutomaticBrightnessController {
          public long getSensorEventScaleTime() {
              return SystemClock.elapsedRealtime();
          }

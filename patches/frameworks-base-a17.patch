@@ -26,10 +26,10 @@ index adb5a2b..c359f58 100644
  
 diff --git a/services/core/java/com/android/server/display/AmbientLightPolicy.java b/services/core/java/com/android/server/display/AmbientLightPolicy.java
 new file mode 100644
-index 0000000..9c4bdcd
+index 0000000..b050fe2
 --- /dev/null
 +++ b/services/core/java/com/android/server/display/AmbientLightPolicy.java
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,49 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -51,9 +51,6 @@ index 0000000..9c4bdcd
 +
 +/** Raw environment-light policy for a single display. All timers use elapsed milliseconds. @hide */
 +public interface AmbientLightPolicy {
-+    int SOURCE_MAIN = 1;
-+    int SOURCE_ASSIST = 2;
-+
 +    @FunctionalInterface
 +    interface LuxThreshold {
 +        float at(float lux);
@@ -65,7 +62,7 @@ index 0000000..9c4bdcd
 +            LuxThreshold defaultBrighteningThreshold, LuxThreshold defaultDarkeningThreshold) {}
 +
 +    interface Callbacks {
-+        void onAmbientLux(int source, float lux, boolean updateLux, boolean updateBrightness,
++        void onAmbientLux(float lux, boolean updateLux, boolean updateBrightness,
 +                float displayBrightThreshold, float displayDarkThreshold);
 +        void onFailure(RuntimeException failure);
 +    }
@@ -83,7 +80,7 @@ index 0000000..9c4bdcd
 +    void dump(PrintWriter writer);
 +}
 diff --git a/services/core/java/com/android/server/display/AutomaticBrightnessController.java b/services/core/java/com/android/server/display/AutomaticBrightnessController.java
-index e2fc576..8fba573 100644
+index e2fc576..9f4bdea 100644
 --- a/services/core/java/com/android/server/display/AutomaticBrightnessController.java
 +++ b/services/core/java/com/android/server/display/AutomaticBrightnessController.java
 @@ -290,6 +290,14 @@ public class AutomaticBrightnessController {
@@ -161,7 +158,7 @@ index e2fc576..8fba573 100644
 +            }
 +            mAmbientSession = new AmbientLightPolicy.Callbacks() {
 +                @Override
-+                public void onAmbientLux(int source, float lux, boolean updateLux,
++                public void onAmbientLux(float lux, boolean updateLux,
 +                        boolean updateBrightness, float bright, float dark) {
 +                    if (mAmbientSession != this) return;
 +                    if (updateLux) {
