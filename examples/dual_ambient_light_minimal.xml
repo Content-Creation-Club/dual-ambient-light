@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Minimal example: inherits host DisplayDeviceConfig filter windows and AOSP HysteresisLevels. -->
-<dualAmbientLight version="1">
+<dualAmbientLight>
     <assistSensor stringType="vendor.example.rear_light" wakeUp="false" rateMs="250" />
     <torchGuard enabled="true" lensFacing="back" cooldownMs="1800" treatUnavailableAsTorch="true" />
 </dualAmbientLight>

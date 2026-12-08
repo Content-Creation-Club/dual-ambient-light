@@ -65,11 +65,10 @@ final class DualAmbientConfigLoader {
         });
         var document = parser.parse(input);
         Element root = document.getDocumentElement();
-        if (document.getDoctype() != null || !"dualAmbientLight".equals(root.getTagName())
-                || !"1".equals(root.getAttribute("version"))) {
-            throw new IllegalArgumentException("Expected dualAmbientLight version 1");
+        if (document.getDoctype() != null || !"dualAmbientLight".equals(root.getTagName())) {
+            throw new IllegalArgumentException("Expected dualAmbientLight root");
         }
-        attrs(root, "version");
+        attrs(root);
         Map<String, Element> tags = children(root, "assistSensor", "filter", "hysteresis",
                 "torchGuard", "stepDarkeningGuard");
         Element sensor = required(tags, "assistSensor");
