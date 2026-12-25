@@ -33,7 +33,7 @@ final class AmbientChannel {
     private int index(int offset) { return (head + offset) % time.length; }
 
     boolean add(long event, float value) {
-        if (!Float.isFinite(value) || value < 0 || event < 0
+        if (!Float.isFinite(value) || value < 0
                 || (size != 0 && event < time[index(size - 1)])) return false;
         prune(event);
         if (size == time.length) {
@@ -54,7 +54,7 @@ final class AmbientChannel {
     }
 
     boolean addInitialCache(long measured, long registered, float value) {
-        if (size != 0 || measured < 0 || measured > registered || !add(registered, value)) {
+        if (size != 0 || measured < 0 || !add(registered, value)) {
             return false;
         }
         initialMeasurementMs = measured;
@@ -101,7 +101,6 @@ final class AmbientChannel {
 
     // Integrate the same linear weight as ABC. The debounce history never lengthens this window.
     private float average(long now, int horizon) {
-        if (!hasSamples()) return Float.NaN;
         long cutoff = now - horizon;
         int first = firstAt(cutoff);
         if (first == size - 1) return lastLux();
@@ -135,7 +134,7 @@ final class AmbientChannel {
     Eval evaluate(long now, int darkExtensionMs) {
         prune(now);
         float fast = fast(now), slow = slow(now);
-        if (thresholds == null || !hasSamples()) return new Eval(fast, slow, false, false, NEVER);
+        if (thresholds == null) return new Eval(fast, slow, false, false, NEVER);
 
         // Check both bright deadlines: the fast average can enter the regular band before
         // the small-change deadline, even when an on-change sensor sends no second event.

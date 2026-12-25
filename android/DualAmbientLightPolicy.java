@@ -205,7 +205,7 @@ public final class DualAmbientLightPolicy implements AmbientLightPolicy {
                     SensorSpec spec = profile.assist();
                     Sensor sensor = findAssist(spec);
                     if (sensor != null) {
-                        assist = register(this, sensor, true, Math.multiplyExact(spec.rateMs(), 1000));
+                        assist = register(this, sensor, true, spec.rateMs() * 1000);
                     }
                     assistStatus = assist == null ? "unavailable" : sensor.getName();
                 } catch (RuntimeException e) {
@@ -261,10 +261,10 @@ public final class DualAmbientLightPolicy implements AmbientLightPolicy {
         Sensor fallback = null;
         for (Sensor sensor : sensors.getSensorList(Sensor.TYPE_ALL)) {
             if (sensor.isWakeUpSensor()) continue;
-            if (specified(spec.name()) && !spec.name().equals(sensor.getName())) continue;
-            if (specified(spec.stringType())) {
+            if (spec.name() != null && !spec.name().equals(sensor.getName())) continue;
+            if (spec.stringType() != null) {
                 if (spec.stringType().equals(sensor.getStringType())) return sensor;
-            } else if (specified(spec.name()) && spec.fallbackType() <= 0) {
+            } else if (spec.name() != null && spec.fallbackType() <= 0) {
                 return sensor;
             }
             if (fallback == null && spec.fallbackType() > 0
@@ -272,8 +272,6 @@ public final class DualAmbientLightPolicy implements AmbientLightPolicy {
         }
         return fallback;
     }
-
-    private static boolean specified(String value) { return value != null && !value.isEmpty(); }
 
     private Input register(Phase phase, Sensor sensor, boolean assist, int delayUs) {
         Input input = new Input(phase, sensor, assist);
@@ -309,8 +307,7 @@ public final class DualAmbientLightPolicy implements AmbientLightPolicy {
             try {
                 long time = event.timestamp;
                 boolean cached = time < registeredNanos;
-                if (event.sensor != sensor || event.values.length == 0
-                        || !Float.isFinite(event.values[0]) || event.values[0] < 0
+                if (!Float.isFinite(event.values[0]) || event.values[0] < 0
                         || time < 0 || time > SystemClock.elapsedRealtimeNanos() || time < lastNanos
                         || (cached && (!assist || lastNanos != -1
                                 || sensor.getReportingMode() != Sensor.REPORTING_MODE_ON_CHANGE))) {

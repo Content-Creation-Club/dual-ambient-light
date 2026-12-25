@@ -133,7 +133,8 @@ public final class DualAmbientArbitrator {
         }
 
         public Decision assist(long now, long event, float lux) {
-            return assistSample(now, event, event, lux);
+            if (!advance(now)) return unchanged;
+            return assistSample(event, event, lux);
         }
 
         /**
@@ -147,11 +148,10 @@ public final class DualAmbientArbitrator {
                 rejectedAssist++;
                 return unchanged;
             }
-            return assistSample(now, event, registered, lux);
+            return assistSample(event, registered, lux);
         }
 
-        private Decision assistSample(long now, long event, long accountedFrom, float lux) {
-            if (!advance(now)) return unchanged;
+        private Decision assistSample(long event, long accountedFrom, float lux) {
             if (event < 0 || accountedFrom < startMs || accountedFrom > now) {
                 rejectedAssist++;
                 return unchanged;
@@ -187,10 +187,6 @@ public final class DualAmbientArbitrator {
         private Decision revokeAssist() {
             assist.clear();
             if (source() != Source.ASSIST) return evaluate();
-            if (!main.hasSamples() || now < warmUntil) {
-                unchanged = INVALID;
-                return evaluate();
-            }
             float lux = main.fast(now);
             main.anchor(lux);
             schedule(main.evaluate(now, darkExtension()).next(), NEVER);

@@ -61,7 +61,8 @@ public interface HysteresisModel {
             for (int i = 0; i < x.length; i++) {
                 if (!Float.isFinite(this.x[i]) || !Float.isFinite(this.y[i])
                         || this.x[i] < 0 || this.y[i] < 0 || (i > 0 && this.x[i] <= this.x[i - 1])) {
-                    throw new IllegalArgumentException("Invalid curve point " + i);
+                    throw new IllegalArgumentException("Invalid curve point " + i
+                            + ": x=" + this.x[i] + ", y=" + this.y[i]);
                 }
             }
         }

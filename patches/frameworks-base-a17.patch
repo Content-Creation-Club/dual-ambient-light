@@ -80,7 +80,7 @@ index 0000000..b050fe2
 +    void dump(PrintWriter writer);
 +}
 diff --git a/services/core/java/com/android/server/display/AutomaticBrightnessController.java b/services/core/java/com/android/server/display/AutomaticBrightnessController.java
-index e2fc576..9f4bdea 100644
+index e2fc576..54b0fc7 100644
 --- a/services/core/java/com/android/server/display/AutomaticBrightnessController.java
 +++ b/services/core/java/com/android/server/display/AutomaticBrightnessController.java
 @@ -290,6 +290,14 @@ public class AutomaticBrightnessController {
@@ -322,7 +322,7 @@ index e2fc576..9f4bdea 100644
 +            @Override
 +            public void onSensorChanged(SensorEvent event) {
 +                if (!mLightSensorEnabled || mLightSensorListener != this) return;
-+                if (event.values.length == 0 || !Float.isFinite(event.values[0])) return;
++                if (!Float.isFinite(event.values[0])) return;
                  final long time = TimeUnit.NANOSECONDS.toMillis(event.timestamp);
 -                final float lux = event.values[0];
 -                if (Float.isNaN(lux)) {
@@ -336,7 +336,7 @@ index e2fc576..9f4bdea 100644
 +                    if (event.timestamp < mRegistrationNanos) {
 +                        // SensorService replays only a current event on the first registration
 +                        // of a listener for an already-active on-change sensor.
-+                        if (mHasValidPrimarySample || mLightSensor == null
++                        if (mHasValidPrimarySample
 +                                || mLightSensor.getReportingMode() != Sensor.REPORTING_MODE_ON_CHANGE) {
 +                            return;
 +                        }

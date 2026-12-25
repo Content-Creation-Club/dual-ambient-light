@@ -147,7 +147,8 @@ final class DualAmbientConfigLoader {
         for (int i = 0; i < points.length; i++) {
             String[] xy = points[i].split(":", -1);
             if (xy.length != 2) throw new IllegalArgumentException("Invalid lux pair: " + points[i]);
-            x[i] = nonnegative(xy[0]); y[i] = nonnegative(xy[1]);
+            x[i] = Float.parseFloat(xy[0]);
+            y[i] = Float.parseFloat(xy[1]);
             knots.add(x[i]);
         }
         return new HysteresisModel.Curve(x, y);
